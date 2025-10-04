@@ -1,0 +1,98 @@
+version: '3.8'
+
+services:
+  # Base de datos PostgreSQL
+  postgres:
+    image: postgres:15
+    container_name: bloomwatch-postgres
+    environment:
+      POSTGRES_DB: bloomwatch_db
+      POSTGRES_USER: bloomwatch_user
+      POSTGRES_PASSWORD: bloomwatch_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./BACKEND/scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    networks:
+      - bloomwatch-network
+
+  # Redis para tareas en background
+  redis:
+    image: redis:7-alpine
+    container_name: bloomwatch-redis
+    ports:
+      - "6379:6379"
+    networks:
+      - bloomwatch-network
+
+  # Backend API
+  backend:
+    build:
+      context: ./BACKEND
+      dockerfile: Dockerfile
+    container_name: bloomwatch-backend
+    environment:
+      - DATABASE_URL=postgresql://bloomwatch_user:bloomwatch_password@postgres:5432/bloomwatch_db
+      - REDIS_URL=redis://redis:6379
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - DEBUG=True
+    ports:
+      - "8000:8000"
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./BACKEND:/app
+      - ./data:/app/data
+      - ./static:/app/static
+    networks:
+      - bloomwatch-network
+    restart: unless-stopped
+
+  # Frontend React
+  frontend:
+    build:
+      context: ./FRONTEND
+      dockerfile: Dockerfile
+    container_name: bloomwatch-frontend
+    environment:
+      - REACT_APP_API_URL=http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    volumes:
+      - ./FRONTEND:/app
+      - /app/node_modules
+    networks:
+      - bloomwatch-network
+    restart: unless-stopped
+
+  # Nginx (opcional, para producción)
+  nginx:
+    image: nginx:alpine
+    container_name: bloomwatch-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - ./ssl:/etc/nginx/ssl
+    depends_on:
+      - frontend
+      - backend
+    networks:
+      - bloomwatch-network
+    restart: unless-stopped
+    profiles:
+      - production
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  bloomwatch-network:
+    driver: bridge
